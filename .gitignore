@@ -9,4 +9,4 @@ results/
 datasets/
 dataset
 *.pkl
-/analysis/
+/analysis/venv/

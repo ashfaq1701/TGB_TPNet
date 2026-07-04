@@ -343,6 +343,14 @@ if __name__ == "__main__":
             logger=logger,
         )
 
+        # optional stratification: seed dedicated strict-causal counters over
+        # train+val, then capture per-positive RR + metadata during the test eval.
+        strat_recorder = None
+        if args.stratify:
+            from utils.stratify import build_seeded_recorder
+            strat_recorder = build_seeded_recorder(
+                node_raw_features.shape[0], train_data, val_data)
+
         test_losses, test_metrics = evaluate_model_link_prediction(
             dataset_name=args.dataset_name,
             model_name=args.model_name,
@@ -358,7 +366,24 @@ if __name__ == "__main__":
             num_neighbors=args.num_neighbors,
             time_gap=args.time_gap,
             logger=logger,
+            recorder=strat_recorder,
         )
+
+        if args.stratify:
+            # Cross-check the captured per-positive mean against the Evaluator's
+            # reported test MRR only when every batch is full (TGB averages per-batch
+            # means, which equals the per-positive mean iff batch sizes are equal).
+            n_test = len(test_data.src_node_ids)
+            expected = (float(np.mean([m[eval_metric_name] for m in test_metrics]))
+                        if n_test % args.batch_size == 0 else None)
+            from utils.stratify import finalize_and_write
+            finalize_and_write(
+                strat_recorder,
+                meta={"dataset": args.dataset_name, "model": args.model_name,
+                      "seed": args.seed, "batch_size": args.batch_size},
+                expected_test_mrr=expected,
+                logger=logger,
+            )
 
         # store the evaluation metrics at the current run
         val_metric_dict, test_metric_dict = {}, {}

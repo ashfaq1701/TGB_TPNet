@@ -9,13 +9,14 @@ from utils.DataLoader import Data
 from tgb.linkproppred.negative_sampler import NegativeEdgeSampler
 from tgb.linkproppred.evaluate import Evaluator
 from typing import Callable
+from utils.stratify import tgb_reciprocal_ranks
 
 
 def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.Module, dtype: str, eval_metric_name: str,
                                    neighbor_sampler: NeighborSampler, evaluate_idx_data_loader: DataLoader,
                                    evaluate_neg_edge_sampler: NegativeEdgeSampler, evaluate_data: Data,
                                    evaluator: Evaluator, loss_func: nn.Module, num_neighbors: int = 20,
-                                   time_gap: int = 2000, logger: logging.Logger = None):
+                                   time_gap: int = 2000, logger: logging.Logger = None, recorder=None):
     """
     evaluate models on the link prediction task
     :param model_name: str, name of the model
@@ -50,6 +51,11 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
                 evaluate_data.src_node_ids[evaluate_data_indices], evaluate_data.dst_node_ids[evaluate_data_indices], \
                 evaluate_data.node_interact_times[evaluate_data_indices], evaluate_data.edge_ids[
                     evaluate_data_indices]
+
+            # strict-causal stratification: query the analysis counters BEFORE this
+            # batch's edges are counted (they are updated post-scoring, after_batch).
+            if recorder is not None:
+                recorder.before_batch(batch_src_node_ids, batch_dst_node_ids)
 
             batch_neg_dst_node_ids = evaluate_neg_edge_sampler.query_batch(pos_src=batch_src_node_ids - 1,
                                                                            pos_dst=batch_dst_node_ids - 1,
@@ -198,6 +204,16 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
             }
             evaluate_metrics.append(
                 {eval_metric_name: evaluator.eval(input_dict)[eval_metric_name]})
+
+            # capture per-positive reciprocal rank + update the strict-causal counters.
+            if recorder is not None:
+                rr = tgb_reciprocal_ranks(
+                    positive_probabilities.detach().cpu().numpy(),
+                    negative_probabilities.reshape(-1, num_negative_samples_per_node)
+                    .detach().cpu().numpy())
+                for i in range(len(batch_src_node_ids)):
+                    recorder.on_positive(i, rr[i])
+                recorder.after_batch(batch_src_node_ids, batch_dst_node_ids)
 
             evaluate_idx_data_loader_tqdm.set_description(
                 f'evaluate for the {batch_idx + 1}-th batch, evaluate loss: {loss.item()}')

@@ -71,6 +71,13 @@ if __name__ == "__main__":
     node_raw_features, edge_raw_features, full_data, train_data, val_data, test_data, eval_neg_edge_sampler, eval_metric_name = \
         get_link_prediction_data(dataset_name=args.dataset_name, logger=logger)
 
+    # ablation: remove edge-feature fusion by zeroing all edge raw features.
+    # keeps dims/shapes intact (projection layer's edge columns receive zero input => no contribution),
+    # and leaves the RandomProjectionModule substrate untouched (it only uses edge_raw_features.shape[0]).
+    if getattr(args, "no_edge_features", False):
+        edge_raw_features[:] = 0.0
+        logger.info(f"[ablation] no_edge_features=True: zeroed edge_raw_features {edge_raw_features.shape}")
+
     # initialize training neighbor sampler to retrieve temporal graph
     train_neighbor_sampler = get_neighbor_sampler(data=train_data,
                                                   sample_neighbor_strategy=args.sample_neighbor_strategy,

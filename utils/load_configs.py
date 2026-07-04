@@ -221,6 +221,11 @@ def get_link_prediction_args(is_evaluation: bool = False):
         help="whether use the random projection",
     )
     parser.add_argument(
+        "--no_edge_features",
+        action="store_true",
+        help="ablation: zero out all edge raw features (remove edge-feature fusion)",
+    )
+    parser.add_argument(
         "--rp_num_layer", type=int, default=2, help="the layer of random projection"
     )
     parser.add_argument(
@@ -268,6 +273,13 @@ def get_link_prediction_args(is_evaluation: bool = False):
         "--not_embedding",
         action="store_true",
         help="whether to use the embedding model in TPNet",
+    )
+    parser.add_argument(
+        "--stratify",
+        action="store_true",
+        help="after evaluation, stratify the test-set per-positive MRR by "
+        "pair-recurrence / transductivity / source-degree to localize where MRR "
+        "is lost. Writes logs/stratify/<dataset>_seed<seed>_strata.{md,json}.",
     )
 
     try:
