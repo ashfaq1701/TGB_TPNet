@@ -5,7 +5,7 @@ from tqdm import tqdm
 import numpy as np
 import logging
 from utils.utils import NeighborSampler
-from utils.DataLoader import Data
+from utils.DataLoader import Data, TGB_SEQ_DATA_NAME
 from tgb.linkproppred.negative_sampler import NegativeEdgeSampler
 from tgb.linkproppred.evaluate import Evaluator
 from typing import Callable
@@ -15,7 +15,8 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
                                    neighbor_sampler: NeighborSampler, evaluate_idx_data_loader: DataLoader,
                                    evaluate_neg_edge_sampler: NegativeEdgeSampler, evaluate_data: Data,
                                    evaluator: Evaluator, loss_func: nn.Module, num_neighbors: int = 20,
-                                   time_gap: int = 2000, logger: logging.Logger = None):
+                                   time_gap: int = 2000, logger: logging.Logger = None,
+                                   num_eval_negs: int = 100):
     """
     evaluate models on the link prediction task
     :param model_name: str, name of the model
@@ -28,8 +29,16 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
     :param num_neighbors: int, number of neighbors to sample for each node
     :param time_gap: int, time gap for neighbors to compute node features
     :param logger:
+    :param num_eval_negs: int, negatives sampled per positive when the split ships none
     :return:
     """
+    is_tgb_seq = dataset_name in TGB_SEQ_DATA_NAME
+    if is_tgb_seq and evaluate_data.neg_samples is None:
+        # TGB-Seq ships test negatives only, so rewind the fixed seed and every pass
+        # over this split scores against the same sampled negatives
+        assert evaluate_neg_edge_sampler.seed is not None, \
+            'Sampled evaluation negatives need a seeded sampler to stay fixed across epochs!'
+        evaluate_neg_edge_sampler.reset_random_state()
 
     if model_name in ['DyRep', 'TGAT', 'TGN', 'TPNet', 'CAWN', 'TCL', 'GraphMixer', 'DyGFormer', 'PINT']:
         # evaluation phase use all the graph information
@@ -42,6 +51,7 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
     with torch.no_grad():
         # store evaluate losses and metrics
         evaluate_losses, evaluate_metrics = [], []
+        mrr_sum, mrr_count = 0.0, 0
         evaluate_idx_data_loader_tqdm = tqdm(
             evaluate_idx_data_loader, ncols=120)
         for batch_idx, evaluate_data_indices in enumerate(evaluate_idx_data_loader_tqdm):
@@ -51,17 +61,30 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
                 evaluate_data.node_interact_times[evaluate_data_indices], evaluate_data.edge_ids[
                     evaluate_data_indices]
 
-            batch_neg_dst_node_ids = evaluate_neg_edge_sampler.query_batch(pos_src=batch_src_node_ids - 1,
-                                                                           pos_dst=batch_dst_node_ids - 1,
-                                                                           pos_timestamp=batch_node_interact_times,
-                                                                           split_mode=dtype)
-            # one edge of tgbl-wiki only has 998 negative samples (others has 999 negative samples), 
-            # to avoide mismatched shape when perform batch computation,we pad it with an empty edge
-            if dataset_name == 'tgbl-wiki':
-                batch_neg_dst_node_ids = [x if len(x)==999 else x+[-1] for x in batch_neg_dst_node_ids]
-            
-            batch_neg_dst_node_ids = (np.array(
-                batch_neg_dst_node_ids, dtype=batch_src_node_ids.dtype) + 1).reshape(-1)
+            if evaluate_data.neg_samples is not None:
+                # TGB-Seq ships one row of negatives per positive, aligned to this split's
+                # own order, so the batch's row indices select them directly
+                batch_neg_dst_node_ids = evaluate_data.neg_samples[evaluate_data_indices].reshape(-1)
+            elif is_tgb_seq:
+                # TGB-Seq node ids already start from 1, and the sampler draws from the
+                # destinations observed in the full graph, which is where its shipped test
+                # negatives come from, so no index shift applies here
+                _, batch_neg_dst_node_ids = evaluate_neg_edge_sampler.sample(
+                    size=num_eval_negs * len(batch_src_node_ids),
+                    batch_src_node_ids=batch_src_node_ids,
+                    batch_dst_node_ids=batch_dst_node_ids)
+            else:
+                batch_neg_dst_node_ids = evaluate_neg_edge_sampler.query_batch(pos_src=batch_src_node_ids - 1,
+                                                                               pos_dst=batch_dst_node_ids - 1,
+                                                                               pos_timestamp=batch_node_interact_times,
+                                                                               split_mode=dtype)
+                # one edge of tgbl-wiki only has 998 negative samples (others has 999 negative samples),
+                # to avoide mismatched shape when perform batch computation,we pad it with an empty edge
+                if dataset_name == 'tgbl-wiki':
+                    batch_neg_dst_node_ids = [x if len(x)==999 else x+[-1] for x in batch_neg_dst_node_ids]
+
+                batch_neg_dst_node_ids = (np.array(
+                    batch_neg_dst_node_ids, dtype=batch_src_node_ids.dtype) + 1).reshape(-1)
             num_negative_samples_per_node = len(
                 batch_neg_dst_node_ids) // len(batch_src_node_ids)
             assert num_negative_samples_per_node * \
@@ -196,12 +219,22 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
                 "y_pred_neg": negative_probabilities.reshape(-1, num_negative_samples_per_node),
                 "eval_metric": [eval_metric_name],
             }
-            evaluate_metrics.append(
-                {eval_metric_name: evaluator.eval(input_dict)[eval_metric_name]})
+            if is_tgb_seq:
+                mrr_list = evaluator.mrr_per_query(
+                    y_pred_pos=input_dict["y_pred_pos"], y_pred_neg=input_dict["y_pred_neg"])
+                mrr_sum += float(mrr_list.sum())
+                mrr_count += len(mrr_list)
+            else:
+                evaluate_metrics.append(
+                    {eval_metric_name: evaluator.eval(input_dict)[eval_metric_name]})
 
             evaluate_idx_data_loader_tqdm.set_description(
                 f'evaluate for the {batch_idx + 1}-th batch, evaluate loss: {loss.item()}')
 
+    if is_tgb_seq:
+        # TGB-Seq reports one mean over every query; a mean of per-batch means would
+        # under-weight the queries of a short final batch
+        evaluate_metrics = [{eval_metric_name: mrr_sum / mrr_count}]
     return evaluate_losses, evaluate_metrics
 
 

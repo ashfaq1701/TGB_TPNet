@@ -98,6 +98,24 @@ class WandbLinkLogger:
         self.run_wandb.finish()
 
 
+class TGBSeqEvaluator:
+    """TGB-Seq's MRR behind TGB's Evaluator interface, so callers need no suite branch."""
+
+    def __init__(self):
+        from tgb_seq.LinkPred.evaluator import Evaluator as OfficialEvaluator
+
+        self.evaluator = OfficialEvaluator()
+
+    def mrr_per_query(self, y_pred_pos, y_pred_neg) -> np.ndarray:
+        """Reciprocal rank of every positive against its own row of negatives."""
+        return np.asarray(self.evaluator.eval(y_pred_pos=y_pred_pos, y_pred_neg=y_pred_neg))
+
+    def eval(self, input_dict: dict):
+        """Batch mean, matching what TGB's Evaluator returns for one batch."""
+        mrr_list = self.mrr_per_query(input_dict["y_pred_pos"], input_dict["y_pred_neg"])
+        return {"mrr": float(np.mean(mrr_list))}
+
+
 class LossFunction:
     def __init__(self, loss_type):
         self.loss_type = loss_type

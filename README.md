@@ -16,6 +16,37 @@ This is an adapted version of [TPNet](https://github.com/lxd99/TPNet) for TGB Le
 
 
 
+## TGB-Seq
+
+The same scripts also run the eight [TGB-Seq](https://github.com/TGB-Seq/TGB-Seq)
+datasets: `ML-20M`, `Taobao`, `Yelp`, `GoogleLocal`, `Flickr`, `YouTube`,
+`Patent` and `WikiLink`. Install the extra dependency as described in
+`requirements.txt`, then pass the dataset by name and point `--data_root` at the
+directory that holds its folder:
+
+```{bash}
+python train_link_prediction.py --prefix std --dataset_name GoogleLocal --model_name TPNet --gpu 0 \
+--load_best_configs --patience 5 --num_epochs 30 --use_random_projection --data_root ./datasets
+```
+
+TGB-Seq differs from TGB in three ways that the code handles for you:
+
+- **Negatives.** TGB-Seq ships 100 negatives per positive for the test split
+  only, as one row per positive aligned to the split's order. Validation
+  negatives are sampled from the destinations observed in the full graph, which
+  is the pool the shipped test negatives are drawn from, with a fixed seed so
+  they do not change between epochs or runs. `--num_eval_negs` sets how many
+  (default 100, matching the shipped test negatives).
+- **Metric.** MRR, from TGB-Seq's own evaluator, averaged over every query in
+  the split rather than over per-batch means.
+- **Node ids.** They already start at 1, so index 0 is free for the padded node
+  and no shift is applied. TGB-Seq ships no node or edge features, so both
+  feature tables are zeros.
+
+`--load_best_configs` carries no TGB-Seq-specific tuning: TPNet was never
+published on these datasets, so every hyperparameter stays at its default.
+Evaluation cost scales with `--batch_size` times `--num_eval_negs`.
+
 ## Executing Scripts for Reproducing the TGB Leaderboard Results
 #### Necessary Directories Creating
 ```{bash}

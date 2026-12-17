@@ -30,11 +30,11 @@ from models.modules import LinkPredictor_v1, LinkPredictor_v2
 from utils.utils import set_random_seed, convert_to_gpu, get_parameter_sizes
 from utils.utils import get_neighbor_sampler, NegativeEdgeSampler
 from utils.evaluate_models_utils import evaluate_model_link_prediction
-from utils.DataLoader import get_idx_data_loader, get_link_prediction_data
+from utils.DataLoader import get_idx_data_loader, get_link_prediction_data, TGB_SEQ_DATA_NAME
 from utils.EarlyStopping import EarlyStopping
 from utils.load_configs import get_link_prediction_args
 from utils.utils import set_thread
-from utils.metrics import WandbLinkLogger
+from utils.metrics import WandbLinkLogger, TGBSeqEvaluator
 from tgb.linkproppred.evaluate import Evaluator
 
 if __name__ == "__main__":
@@ -80,7 +80,9 @@ if __name__ == "__main__":
         test_data,
         eval_neg_edge_sampler,
         eval_metric_name,
-    ) = get_link_prediction_data(dataset_name=args.dataset_name, logger=logger)
+    ) = get_link_prediction_data(
+        dataset_name=args.dataset_name, logger=logger, data_root=args.data_root
+    )
 
     # initialize validation and test neighbor sampler to retrieve temporal graph
     full_neighbor_sampler = get_neighbor_sampler(
@@ -113,8 +115,22 @@ if __name__ == "__main__":
             shuffle=False,
         )
 
+    if args.dataset_name in TGB_SEQ_DATA_NAME:
+        # TGB-Seq ships negatives for the test split only. Its shipped test negatives are
+        # drawn from the destinations observed in the full graph, so validation negatives
+        # come from the same pool, seeded so they are identical across epochs and runs.
+        eval_neg_edge_sampler = NegativeEdgeSampler(
+            src_node_ids=full_data.src_node_ids,
+            dst_node_ids=full_data.dst_node_ids,
+            interact_times=full_data.node_interact_times,
+            seed=1,
+        )
+
     # we separately evaluate EdgeBank, since EdgeBank does not contain any trainable parameters and has a different evaluation pipeline
-    evaluator = Evaluator(name=args.dataset_name)
+    if args.dataset_name in TGB_SEQ_DATA_NAME:
+        evaluator = TGBSeqEvaluator()
+    else:
+        evaluator = Evaluator(name=args.dataset_name)
     val_metric_all_runs, test_metric_all_runs = [], []
 
     for run in range(args.num_runs):
@@ -341,6 +357,7 @@ if __name__ == "__main__":
             num_neighbors=args.num_neighbors,
             time_gap=args.time_gap,
             logger=logger,
+            num_eval_negs=args.num_eval_negs,
         )
 
         test_losses, test_metrics = evaluate_model_link_prediction(
@@ -358,6 +375,7 @@ if __name__ == "__main__":
             num_neighbors=args.num_neighbors,
             time_gap=args.time_gap,
             logger=logger,
+            num_eval_negs=args.num_eval_negs,
         )
 
         # store the evaluation metrics at the current run

@@ -33,10 +33,10 @@ from utils.utils import set_thread, set_random_seed, convert_to_gpu, get_paramet
 from utils.utils import get_neighbor_sampler, NegativeEdgeSampler
 from utils.evaluate_models_utils import evaluate_model_link_prediction
 from utils.metrics import  WandbLinkLogger
-from utils.DataLoader import get_idx_data_loader, get_link_prediction_data
+from utils.DataLoader import get_idx_data_loader, get_link_prediction_data, TGB_SEQ_DATA_NAME
 from utils.EarlyStopping import EarlyStopping
 from utils.load_configs import get_link_prediction_args
-from utils.metrics import LossFunction
+from utils.metrics import LossFunction, TGBSeqEvaluator
 from tgb.linkproppred.evaluate import Evaluator
 import pickle as pk
 import wandb
@@ -69,7 +69,8 @@ if __name__ == "__main__":
 
     # get data for training, validation and testing
     node_raw_features, edge_raw_features, full_data, train_data, val_data, test_data, eval_neg_edge_sampler, eval_metric_name = \
-        get_link_prediction_data(dataset_name=args.dataset_name, logger=logger)
+        get_link_prediction_data(dataset_name=args.dataset_name, logger=logger,
+                                 data_root=args.data_root)
 
     # initialize training neighbor sampler to retrieve temporal graph
     train_neighbor_sampler = get_neighbor_sampler(data=train_data,
@@ -92,6 +93,15 @@ if __name__ == "__main__":
                                                               args.train_negative_sample_strategy == 'new_random'
                                                  else 0)
 
+    if args.dataset_name in TGB_SEQ_DATA_NAME:
+        # TGB-Seq ships negatives for the test split only. Its shipped test negatives are
+        # drawn from the destinations observed in the full graph, so validation negatives
+        # come from the same pool, seeded so they are identical across epochs and runs.
+        eval_neg_edge_sampler = NegativeEdgeSampler(src_node_ids=full_data.src_node_ids,
+                                                    dst_node_ids=full_data.dst_node_ids,
+                                                    interact_times=full_data.node_interact_times,
+                                                    seed=1)
+
     # get data loaders
     train_idx_data_loader = get_idx_data_loader(indices_list=list(range(len(train_data.src_node_ids))),
                                                 batch_size=args.batch_size, shuffle=False)
@@ -107,7 +117,10 @@ if __name__ == "__main__":
         test_idx_data_loader = get_idx_data_loader(indices_list=list(range(len(test_data.src_node_ids))),
                                                    batch_size=args.batch_size, shuffle=False)
 
-    evaluator = Evaluator(name=args.dataset_name)
+    if args.dataset_name in TGB_SEQ_DATA_NAME:
+        evaluator = TGBSeqEvaluator()
+    else:
+        evaluator = Evaluator(name=args.dataset_name)
 
     val_metric_all_runs, test_metric_all_runs = [], []
 
@@ -404,7 +417,8 @@ if __name__ == "__main__":
                                                                      evaluate_data=val_data,
                                                                      loss_func=loss_func,
                                                                      num_neighbors=args.num_neighbors,
-                                                                     time_gap=args.time_gap, logger=logger)
+                                                                     time_gap=args.time_gap, logger=logger,
+                                                                     num_eval_negs=args.num_eval_negs)
 
             # reload the train memory to ensure the saved model can be reload for validation and test
             if args.model_name in ['JODIE', 'DyRep', 'TGN', 'PINT']:
@@ -460,7 +474,8 @@ if __name__ == "__main__":
                                                                  evaluate_data=val_data,
                                                                  loss_func=loss_func,
                                                                  num_neighbors=args.num_neighbors,
-                                                                 time_gap=args.time_gap, logger=logger)
+                                                                 time_gap=args.time_gap, logger=logger,
+                                                                 num_eval_negs=args.num_eval_negs)
 
         test_losses, test_metrics = evaluate_model_link_prediction(dataset_name=args.dataset_name,
                                                                    model_name=args.model_name,
@@ -473,7 +488,8 @@ if __name__ == "__main__":
                                                                    evaluate_data=test_data,
                                                                    loss_func=loss_func,
                                                                    num_neighbors=args.num_neighbors,
-                                                                   time_gap=args.time_gap, logger=logger)
+                                                                   time_gap=args.time_gap, logger=logger,
+                                                                   num_eval_negs=args.num_eval_negs)
 
         # store the evaluation metrics at the current run
         val_metric_dict, test_metric_dict = {}, {}

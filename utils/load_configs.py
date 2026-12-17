@@ -26,7 +26,28 @@ def get_link_prediction_args(is_evaluation: bool = False):
             "tgbl-coin",
             "tgbl-comment",
             "tgbl-flight",
+            "ML-20M",
+            "Taobao",
+            "Yelp",
+            "GoogleLocal",
+            "Flickr",
+            "YouTube",
+            "Patent",
+            "WikiLink",
         ],
+    )
+    parser.add_argument(
+        "--data_root",
+        type=str,
+        default="datasets",
+        help="directory holding TGB-Seq datasets; TGB resolves its own root inside py-tgb",
+    )
+    parser.add_argument(
+        "--num_eval_negs",
+        type=int,
+        default=100,
+        help="negatives sampled per positive where a split ships none, which on TGB-Seq is "
+        "validation; its shipped test negatives provide 100",
     )
     parser.add_argument("--batch_size", type=int, default=200, help="batch size")
     parser.add_argument(

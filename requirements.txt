@@ -14,3 +14,13 @@ wandb==0.27.1
 numba==0.65.1
 tqdm==4.68.0
 tabulate==0.10.0
+
+# TGB-Seq. Install these two with --no-deps: tgb-seq==0.1.2 declares numpy>=2,
+# pandas>=2 and torch>=2.3, none of which its code uses, and all three would
+# break the pins above. huggingface-hub is pinned to 0.26.5 (tgb-seq's declared
+# floor) because it is satisfied by packages already present, while current
+# releases pull in httpx2, anyio and hf-xet. It is needed at import time even
+# when the datasets are already on disk:
+#   pip install --no-deps huggingface-hub==0.26.5 tgb-seq==0.1.2
+tgb-seq==0.1.2
+huggingface-hub==0.26.5

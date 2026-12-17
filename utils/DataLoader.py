@@ -49,7 +49,7 @@ def get_idx_data_loader(indices_list: list, batch_size: int, shuffle: bool):
 class Data:
 
     def __init__(self, src_node_ids: np.ndarray, dst_node_ids: np.ndarray, node_interact_times: np.ndarray,
-                 edge_ids: np.ndarray, labels: np.ndarray):
+                 edge_ids: np.ndarray, labels: np.ndarray, neg_samples: np.ndarray = None):
         """
         Data object to store the nodes interaction information.
         :param src_node_ids: ndarray
@@ -57,6 +57,7 @@ class Data:
         :param node_interact_times: ndarray
         :param edge_ids: ndarray
         :param labels: ndarray
+        :param neg_samples: ndarray, (num_interactions, num_neg_samples), negatives shipped with the split
         """
         self.src_node_ids = src_node_ids
         self.dst_node_ids = dst_node_ids
@@ -66,6 +67,14 @@ class Data:
         self.num_interactions = len(src_node_ids)
         self.unique_node_ids = set(src_node_ids) | set(dst_node_ids)
         self.num_unique_nodes = len(self.unique_node_ids)
+        self.neg_samples = neg_samples
+        if neg_samples is None:
+            self.num_neg_samples = 0
+        else:
+            assert neg_samples.shape[0] == self.num_interactions, \
+                f'Shipped negatives ({neg_samples.shape[0]} rows) are not row-aligned to ' \
+                f'the {self.num_interactions} positives of this split!'
+            self.num_neg_samples = neg_samples.shape[1]
 
 
 def convert_discrete_time_to_second(df: pd.DataFrame, granularity):
@@ -74,6 +83,10 @@ def convert_discrete_time_to_second(df: pd.DataFrame, granularity):
     ts2rank = dict(zip(ts, rank))
     df['ts'] = df['ts'].map(lambda x: ts2rank[x])
     return df
+
+
+TGB_SEQ_DATA_NAME = ["ML-20M", "Taobao", "Yelp", "GoogleLocal",
+                     "Flickr", "YouTube", "Patent", "WikiLink"]
 
 
 data_num_nodes_map = {
@@ -100,14 +113,113 @@ data_num_edges_map = {
 }
 
 
-def get_link_prediction_data(dataset_name: str, logger: logging.Logger):
+def log_split_sizes(full_data, train_data, val_data, test_data, node_raw_features,
+                    edge_raw_features, logger: logging.Logger):
+    """Report the split sizes and feature dimensions of a loaded dataset."""
+    for name, split in (("", full_data), ("training ", train_data),
+                        ("validation ", val_data), ("test ", test_data)):
+        logger.info("The {}dataset has {} interactions, involving {} different nodes".format(
+            name, split.num_interactions, split.num_unique_nodes))
+    logger.info(
+        f"Dimension of node feature is {node_raw_features.shape[1]}, "
+        f"Dimension of edge feature is {edge_raw_features.shape[1]}")
+
+
+def monotone_times(time: np.ndarray) -> np.ndarray:
+    """Float64 timestamps; a non-integral series falls back to a dense rank."""
+    t = np.asarray(time, dtype=np.float64)
+    if np.isfinite(t).all() and np.array_equal(t, np.floor(t)):
+        return t
+    return np.searchsorted(np.unique(t), t).astype(np.float64)
+
+
+def padded_features(features, num_rows: int) -> np.ndarray:
+    """Features with a zero row 0 for the padded node/edge; zeros when none are shipped."""
+    if features is None:
+        return np.zeros((num_rows + 1, 1))
+    features = np.asarray(features, dtype=np.float64)
+    if features.ndim == 1:
+        features = features[:, np.newaxis]
+    return np.vstack([np.zeros((1, features.shape[1])), features])
+
+
+def get_tgb_seq_data(dataset_name: str, data_root: str, logger: logging.Logger):
+    """
+    load a TGB-Seq dataset, which ships negatives for the test split only
+    :param dataset_name: str, dataset name
+    :param data_root: str, directory holding the dataset folder
+    :param logger:
+    :return:
+    """
+    from tgb_seq.LinkPred.dataloader import TGBSeqLoader
+
+    data = TGBSeqLoader(name=dataset_name, root=data_root)
+
+    src_node_ids = np.asarray(data.src_node_ids, dtype=np.longlong)
+    dst_node_ids = np.asarray(data.dst_node_ids, dtype=np.longlong)
+    node_interact_times = monotone_times(data.node_interact_times)
+
+    # TGB-Seq node ids already start from 1, so index 0 is free for the padded node
+    assert src_node_ids.min() >= 1 and dst_node_ids.min() >= 1, \
+        f"Node index of {dataset_name} should start from 1!"
+    max_node_id = int(max(src_node_ids.max(), dst_node_ids.max()))
+
+    edge_ids = np.arange(1, len(src_node_ids) + 1, dtype=np.longlong)
+    labels = np.zeros(len(src_node_ids))
+
+    node_raw_features = padded_features(data.node_features, max_node_id)
+    edge_raw_features = padded_features(data.edge_features, len(src_node_ids))
+
+    MAX_FEAT_DIM = 172
+    assert MAX_FEAT_DIM >= node_raw_features.shape[1], \
+        f'Node feature dimension in dataset {dataset_name} is bigger than {MAX_FEAT_DIM}!'
+    assert MAX_FEAT_DIM >= edge_raw_features.shape[1], \
+        f'Edge feature dimension in dataset {dataset_name} is bigger than {MAX_FEAT_DIM}!'
+
+    # the loader hands these back as pandas Series over the edgelist
+    train_mask = np.asarray(data.train_mask, dtype=bool)
+    val_mask = np.asarray(data.val_mask, dtype=bool)
+    test_mask = np.asarray(data.test_mask, dtype=bool)
+    test_ns = data.negative_samples
+    if test_ns is None:
+        raise FileNotFoundError(
+            f"TGB-Seq test negatives for {dataset_name!r} were not found under {data_root}; "
+            f"they normally download with the dataset.")
+    logger.info(f"Using the test negatives shipped with TGB-Seq, "
+                f"{test_ns.shape[1]} per positive")
+
+    full_data = Data(src_node_ids=src_node_ids, dst_node_ids=dst_node_ids,
+                     node_interact_times=node_interact_times, edge_ids=edge_ids, labels=labels)
+    train_data = Data(src_node_ids=src_node_ids[train_mask], dst_node_ids=dst_node_ids[train_mask],
+                      node_interact_times=node_interact_times[train_mask],
+                      edge_ids=edge_ids[train_mask], labels=labels[train_mask])
+    val_data = Data(src_node_ids=src_node_ids[val_mask], dst_node_ids=dst_node_ids[val_mask],
+                    node_interact_times=node_interact_times[val_mask],
+                    edge_ids=edge_ids[val_mask], labels=labels[val_mask])
+    test_data = Data(src_node_ids=src_node_ids[test_mask], dst_node_ids=dst_node_ids[test_mask],
+                     node_interact_times=node_interact_times[test_mask],
+                     edge_ids=edge_ids[test_mask], labels=labels[test_mask],
+                     neg_samples=np.asarray(test_ns, dtype=np.longlong))
+
+    log_split_sizes(full_data, train_data, val_data, test_data, node_raw_features,
+                    edge_raw_features, logger)
+    # TGB-Seq has no val negatives to query and always scores with MRR
+    return (node_raw_features, edge_raw_features, full_data, train_data, val_data, test_data,
+            None, "mrr")
+
+
+def get_link_prediction_data(dataset_name: str, logger: logging.Logger,
+                             data_root: str = "datasets"):
     """
     generate data for link prediction task (inductive & transductive settings)
     :param dataset_name: str, dataset name
     :param logger:
+    :param data_root: str, directory holding TGB-Seq datasets
     :return: node_raw_features, edge_raw_features, (np.ndarray),
             full_data, train_data, val_data, test_data, new_node_val_data, new_node_test_data, (Data object)
     """
+    if dataset_name in TGB_SEQ_DATA_NAME:
+        return get_tgb_seq_data(dataset_name=dataset_name, data_root=data_root, logger=logger)
 
     dataset = LinkPropPredDataset(
         name=dataset_name, root="datasets", preprocess=True)
@@ -188,19 +300,8 @@ def get_link_prediction_data(dataset_name: str, logger: logging.Logger):
                      node_interact_times=node_interact_times[test_mask], edge_ids=edge_ids[test_mask],
                      labels=labels[test_mask])
 
-    logger.info("The dataset has {} interactions, involving {} different nodes".format(full_data.num_interactions,
-                                                                                       full_data.num_unique_nodes))
-    logger.info(
-        "The training dataset has {} interactions, involving {} different nodes".format(train_data.num_interactions,
-                                                                                        train_data.num_unique_nodes))
-    logger.info(
-        "The validation dataset has {} interactions, involving {} different nodes".format(val_data.num_interactions,
-                                                                                          val_data.num_unique_nodes))
-    logger.info("The test dataset has {} interactions, involving {} different nodes".format(test_data.num_interactions,
-                                                                                            test_data.num_unique_nodes))
-
-    logger.info(
-        f"Dimension of node feature is {node_raw_features.shape[1]}, Dimension of edge feature is {edge_raw_features.shape[1]}")
+    log_split_sizes(full_data, train_data, val_data, test_data, node_raw_features,
+                    edge_raw_features, logger)
     return node_raw_features, edge_raw_features, full_data, train_data, val_data, test_data, eval_neg_edge_sampler, eval_metric_name
 
 
