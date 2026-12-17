@@ -78,8 +78,8 @@ def convert_discrete_time_to_second(df: pd.DataFrame, granularity):
 
 data_num_nodes_map = {
     "tgbl-wiki": 9227,
-    "tgbl-review":651226,
-    # "tgbl-review": 352637,
+    # py-tgb==2.0.0 yields 352637 nodes for tgbl-review v2; 651226 is from another version
+    "tgbl-review": 352637,
     "tgbl-coin": 638486,
     "tgbl-comment": 994790,
     "tgbl-flight": 18143,
