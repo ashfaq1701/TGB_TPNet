@@ -1,11 +1,12 @@
-# Verified working on Python 3.10 and 3.11 (GPU run on tgbl-wiki).
-# numpy must stay <2 (torch 2.0.1 is built against numpy 1.x), and
-# py-tgb==2.0.0 + pandas==1.5.3 are required together: py-tgb>=2.2 pulls
-# numpy>=2/pandas>=2.2 (breaks torch), and pandas>=2 returns read-only
-# arrays that crash tgb's dataset pre-processing.
-# scikit-learn capped at 1.7.2: 1.8+/1.9+ require Python>=3.11 and won't
-# install on 3.10.
-torch==2.0.1
+# Install torch from the cu128 index: the RTX PRO 6000 Blackwell cards are sm_120,
+# which cu117/cu118 wheels cannot target ("no kernel image is available").
+#   pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.7.1
+torch==2.7.1
+
+# numpy must stay <2: py-tgb==2.0.0 and pandas==1.5.3 are required together, and
+# py-tgb>=2.2 pulls numpy>=2/pandas>=2.2, while pandas>=2 returns read-only arrays
+# that crash tgb's dataset pre-processing. scikit-learn capped at 1.7.2 (1.8+ needs
+# Python>=3.11 only).
 numpy==1.26.4
 pandas==1.5.3
 py-tgb==2.0.0
@@ -16,11 +17,8 @@ tqdm==4.68.0
 tabulate==0.10.0
 
 # TGB-Seq. Install these two with --no-deps: tgb-seq==0.1.2 declares numpy>=2,
-# pandas>=2 and torch>=2.3, none of which its code uses, and all three would
-# break the pins above. huggingface-hub is pinned to 0.26.5 (tgb-seq's declared
-# floor) because it is satisfied by packages already present, while current
-# releases pull in httpx2, anyio and hf-xet. It is needed at import time even
-# when the datasets are already on disk:
+# pandas>=2 and torch>=2.3, none of which its code uses. huggingface-hub is pinned
+# to tgb-seq's declared floor because current releases pull httpx2/anyio/hf-xet.
 #   pip install --no-deps huggingface-hub==0.26.5 tgb-seq==0.1.2
 tgb-seq==0.1.2
 huggingface-hub==0.26.5
