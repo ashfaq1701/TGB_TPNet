@@ -5,7 +5,7 @@ from tqdm import tqdm
 import numpy as np
 import logging
 from utils.utils import NeighborSampler
-from utils.DataLoader import Data, TGB_SEQ_DATA_NAME
+from utils.DataLoader import Data, DYGLIB_DATA_NAME, TGB_SEQ_DATA_NAME
 from tgb.linkproppred.negative_sampler import NegativeEdgeSampler
 from tgb.linkproppred.evaluate import Evaluator
 from typing import Callable
@@ -33,6 +33,8 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
     :return:
     """
     is_tgb_seq = dataset_name in TGB_SEQ_DATA_NAME
+    # TGB-Seq and DyGLib both score one positive against its own row of negatives
+    per_query_mrr = is_tgb_seq or dataset_name in DYGLIB_DATA_NAME
     if is_tgb_seq and evaluate_data.neg_samples is None:
         # TGB-Seq ships test negatives only, so rewind the fixed seed and every pass
         # over this split scores against the same sampled negatives
@@ -219,7 +221,7 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
                 "y_pred_neg": negative_probabilities.reshape(-1, num_negative_samples_per_node),
                 "eval_metric": [eval_metric_name],
             }
-            if is_tgb_seq:
+            if per_query_mrr:
                 mrr_list = evaluator.mrr_per_query(
                     y_pred_pos=input_dict["y_pred_pos"], y_pred_neg=input_dict["y_pred_neg"])
                 mrr_sum += float(mrr_list.sum())
@@ -231,8 +233,8 @@ def evaluate_model_link_prediction(dataset_name:str,model_name: str, model: nn.M
             evaluate_idx_data_loader_tqdm.set_description(
                 f'evaluate for the {batch_idx + 1}-th batch, evaluate loss: {loss.item()}')
 
-    if is_tgb_seq:
-        # TGB-Seq reports one mean over every query; a mean of per-batch means would
+    if per_query_mrr:
+        # these suites report one mean over every query; a mean of per-batch means would
         # under-weight the queries of a short final batch
         evaluate_metrics = [{eval_metric_name: mrr_sum / mrr_count}]
     return evaluate_losses, evaluate_metrics

@@ -33,7 +33,8 @@ from utils.utils import set_thread, set_random_seed, convert_to_gpu, get_paramet
 from utils.utils import get_neighbor_sampler, NegativeEdgeSampler
 from utils.evaluate_models_utils import evaluate_model_link_prediction
 from utils.metrics import  WandbLinkLogger
-from utils.DataLoader import get_idx_data_loader, get_link_prediction_data, TGB_SEQ_DATA_NAME
+from utils.DataLoader import (get_idx_data_loader, get_link_prediction_data,
+                             DYGLIB_DATA_NAME, TGB_SEQ_DATA_NAME)
 from utils.EarlyStopping import EarlyStopping
 from utils.load_configs import get_link_prediction_args
 from utils.metrics import LossFunction, TGBSeqEvaluator
@@ -70,7 +71,8 @@ if __name__ == "__main__":
     # get data for training, validation and testing
     node_raw_features, edge_raw_features, full_data, train_data, val_data, test_data, eval_neg_edge_sampler, eval_metric_name = \
         get_link_prediction_data(dataset_name=args.dataset_name, logger=logger,
-                                 data_root=args.data_root)
+                                 data_root=args.data_root,
+                                 num_eval_negs=args.num_eval_negs)
 
     # initialize training neighbor sampler to retrieve temporal graph
     train_neighbor_sampler = get_neighbor_sampler(data=train_data,
@@ -117,7 +119,7 @@ if __name__ == "__main__":
         test_idx_data_loader = get_idx_data_loader(indices_list=list(range(len(test_data.src_node_ids))),
                                                    batch_size=args.batch_size, shuffle=False)
 
-    if args.dataset_name in TGB_SEQ_DATA_NAME:
+    if args.dataset_name in TGB_SEQ_DATA_NAME or args.dataset_name in DYGLIB_DATA_NAME:
         evaluator = TGBSeqEvaluator()
     else:
         evaluator = Evaluator(name=args.dataset_name)

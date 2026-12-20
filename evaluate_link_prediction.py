@@ -30,7 +30,8 @@ from models.modules import LinkPredictor_v1, LinkPredictor_v2
 from utils.utils import set_random_seed, convert_to_gpu, get_parameter_sizes
 from utils.utils import get_neighbor_sampler, NegativeEdgeSampler
 from utils.evaluate_models_utils import evaluate_model_link_prediction
-from utils.DataLoader import get_idx_data_loader, get_link_prediction_data, TGB_SEQ_DATA_NAME
+from utils.DataLoader import (get_idx_data_loader, get_link_prediction_data,
+                             DYGLIB_DATA_NAME, TGB_SEQ_DATA_NAME)
 from utils.EarlyStopping import EarlyStopping
 from utils.load_configs import get_link_prediction_args
 from utils.utils import set_thread
@@ -81,7 +82,8 @@ if __name__ == "__main__":
         eval_neg_edge_sampler,
         eval_metric_name,
     ) = get_link_prediction_data(
-        dataset_name=args.dataset_name, logger=logger, data_root=args.data_root
+        dataset_name=args.dataset_name, logger=logger, data_root=args.data_root,
+        num_eval_negs=args.num_eval_negs
     )
 
     # initialize validation and test neighbor sampler to retrieve temporal graph
@@ -127,7 +129,7 @@ if __name__ == "__main__":
         )
 
     # we separately evaluate EdgeBank, since EdgeBank does not contain any trainable parameters and has a different evaluation pipeline
-    if args.dataset_name in TGB_SEQ_DATA_NAME:
+    if args.dataset_name in TGB_SEQ_DATA_NAME or args.dataset_name in DYGLIB_DATA_NAME:
         evaluator = TGBSeqEvaluator()
     else:
         evaluator = Evaluator(name=args.dataset_name)

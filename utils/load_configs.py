@@ -34,6 +34,12 @@ def get_link_prediction_args(is_evaluation: bool = False):
             "YouTube",
             "Patent",
             "WikiLink",
+            "wikipedia",
+            "reddit",
+            "mooc",
+            "lastfm",
+            "uci",
+            "Flights",
         ],
     )
     parser.add_argument(

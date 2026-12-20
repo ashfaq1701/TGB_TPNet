@@ -47,6 +47,40 @@ TGB-Seq differs from TGB in three ways that the code handles for you:
 published on these datasets, so every hyperparameter stays at its default.
 Evaluation cost scales with `--batch_size` times `--num_eval_negs`.
 
+## DyGLib
+
+The same scripts also run the six [DyGLib](https://github.com/yule-BUAA/DyGLib)
+datasets: `wikipedia`, `reddit`, `mooc`, `lastfm`, `uci` and `Flights`. Point
+`--data_root` at the directory that holds each dataset's folder; a dataset that
+is not there yet is downloaded from Zenodo and md5-checked on first use:
+
+```{bash}
+python train_link_prediction.py --prefix std --dataset_name wikipedia --model_name TPNet --gpu 0 \
+--load_best_configs --patience 5 --num_epochs 30 --use_random_projection --data_root ./datasets
+```
+
+DyGLib ships no negatives at all, so the loader draws them once, up front:
+
+- **Negatives.** 1 positive to `--num_eval_negs` negatives (default 100) for
+  both validation and test, drawn with CRAFT's rule for these datasets: no
+  destination the source already links to at that same timestamp, and no
+  repeats within a row. Seeds are fixed at 1 for validation and 2 for test, so
+  the negatives are identical across epochs and across runs. The pool is every
+  destination of the full graph on `wikipedia`, `reddit`, `mooc` and `lastfm`,
+  whose sources and destinations are disjoint, and every node on `uci` and
+  `Flights`, whose are not. `mooc` has only 97 destinations, so its rows repeat
+  candidates whatever `--num_eval_negs` says.
+- **Metric.** MRR over every query in the split, as for TGB-Seq.
+- **Splits.** Chronological at the 0.70 and 0.85 quantiles of the timestamps,
+  which is DyGLib's own split.
+- **Node ids.** They already start at 1, so index 0 is free for the padded node
+  and no shift is applied. Timestamps are kept as shipped, including the
+  non-integral ones on `reddit`, so the time encoder still sees the real gaps.
+
+Training negatives are unchanged: they still come from TPNet's own
+`--train_negative_sample_strategy`, one per positive, not from the rule above.
+`--load_best_configs` carries no DyGLib-specific tuning.
+
 ## Executing Scripts for Reproducing the TGB Leaderboard Results
 #### Necessary Directories Creating
 ```{bash}
