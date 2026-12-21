@@ -69,7 +69,7 @@ if __name__ == "__main__":
 
     # get data for training, validation and testing
     node_raw_features, edge_raw_features, full_data, train_data, val_data, test_data, eval_neg_edge_sampler, eval_metric_name = \
-        get_link_prediction_data(dataset_name=args.dataset_name, logger=logger)
+        get_link_prediction_data(dataset_name=args.dataset_name, logger=logger, data_root=args.data_root)
 
     # initialize training neighbor sampler to retrieve temporal graph
     train_neighbor_sampler = get_neighbor_sampler(data=train_data,

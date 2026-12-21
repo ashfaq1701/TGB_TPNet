@@ -28,6 +28,12 @@ def get_link_prediction_args(is_evaluation: bool = False):
             "tgbl-flight",
         ],
     )
+    parser.add_argument(
+        "--data_root",
+        type=str,
+        default="datasets",
+        help="directory holding the dataset files",
+    )
     parser.add_argument("--batch_size", type=int, default=200, help="batch size")
     parser.add_argument(
         "--model_name",

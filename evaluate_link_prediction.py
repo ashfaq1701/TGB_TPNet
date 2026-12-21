@@ -80,7 +80,7 @@ if __name__ == "__main__":
         test_data,
         eval_neg_edge_sampler,
         eval_metric_name,
-    ) = get_link_prediction_data(dataset_name=args.dataset_name, logger=logger)
+    ) = get_link_prediction_data(dataset_name=args.dataset_name, logger=logger, data_root=args.data_root)
 
     # initialize validation and test neighbor sampler to retrieve temporal graph
     full_neighbor_sampler = get_neighbor_sampler(
