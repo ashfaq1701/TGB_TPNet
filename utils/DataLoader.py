@@ -364,7 +364,7 @@ def get_link_prediction_data(dataset_name: str, logger: logging.Logger,
     generate data for link prediction task (inductive & transductive settings)
     :param dataset_name: str, dataset name
     :param logger:
-    :param data_root: str, directory holding TGB-Seq datasets
+    :param data_root: str, directory holding the dataset files
     :param num_eval_negs: int, negatives drawn per positive on DyGLib
     :return: node_raw_features, edge_raw_features, (np.ndarray),
             full_data, train_data, val_data, test_data, new_node_val_data, new_node_test_data, (Data object)
@@ -376,7 +376,7 @@ def get_link_prediction_data(dataset_name: str, logger: logging.Logger,
                                logger=logger, num_eval_negs=num_eval_negs)
 
     dataset = LinkPropPredDataset(
-        name=dataset_name, root="datasets", preprocess=True)
+        name=dataset_name, root=data_root, preprocess=True)
     data = dataset.full_data
 
     src_node_ids = data['sources'].astype(np.longlong)
