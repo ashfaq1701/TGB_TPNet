@@ -40,7 +40,7 @@ def get_link_prediction_args(is_evaluation: bool = False):
         "--data_root",
         type=str,
         default="datasets",
-        help="directory holding TGB-Seq datasets; TGB resolves its own root inside py-tgb",
+        help="directory holding the dataset files",
     )
     parser.add_argument(
         "--num_eval_negs",
